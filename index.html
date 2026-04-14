@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Leitor de Placa Industrial</title>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      background: linear-gradient(135deg, #071229, #0b1733 55%, #08101f);
+      color: #e2e8f0;
+    }
+    .container {
+      max-width: 1150px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    h1 { margin: 0 0 8px; font-size: 32px; }
+    p { color: #cbd5e1; line-height: 1.55; max-width: 920px; }
+    h2 { margin-top: 0; font-size: 24px; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 22px;
+      margin-top: 24px;
+    }
+    .card {
+      background: rgba(9, 17, 35, 0.92);
+      border: 1px solid #294064;
+      border-radius: 22px;
+      padding: 22px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin: 16px 0;
+      align-items: center;
+    }
+    button, input[type="file"], select {
+      border-radius: 14px;
+      border: 1px solid #47648e;
+      background: #192842;
+      color: white;
+      padding: 12px 14px;
+      font-size: 14px;
+    }
+    button { cursor: pointer; font-weight: 700; transition: .18s ease; }
+    button:hover { background: #243a5e; transform: translateY(-1px); }
+    button:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+    .preview {
+      width: 100%; min-height: 300px; display: flex; align-items: center; justify-content: center;
+      border: 1px dashed #47648e; border-radius: 18px; overflow: hidden; background: #030812; padding: 10px;
+    }
+    .preview img { max-width: 100%; max-height: 450px; display: block; border-radius: 12px; }
+    .status {
+      margin-top: 12px; padding: 14px; border-radius: 14px; background: #1a2944;
+      border: 1px solid #334f79; white-space: pre-wrap; line-height: 1.45;
+    }
+    .result-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-top: 16px;
+    }
+    .result-item {
+      background: #07162f; border: 1px solid #2d4468; border-radius: 16px; padding: 14px; min-height: 92px;
+    }
+    .label {
+      font-size: 12px; color: #9ab1d3; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px;
+    }
+    .value { font-size: 18px; font-weight: 800; word-break: break-word; color: #f8fbff; }
+    textarea {
+      width: 100%; min-height: 190px; resize: vertical; border-radius: 16px; border: 1px solid #47648e;
+      background: #030a17; color: #e2e8f0; padding: 14px; font-size: 14px; margin-top: 16px; line-height: 1.5;
+    }
+    .hint { font-size: 13px; color: #9ab1d3; margin-top: 10px; line-height: 1.5; }
+    .pill {
+      display: inline-block; margin-top: 8px; padding: 8px 10px; border-radius: 999px; background: #10213f;
+      border: 1px solid #2d4468; color: #c7d7ee; font-size: 12px;
+    }
+    .mt-22 { margin-top: 22px; }
+    @media (max-width: 900px) {
+      .grid, .result-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Leitor de Placa Industrial</h1>
+    <p>Envie uma imagem da placa. Esta versão roda no navegador, melhora a imagem de forma suave, executa OCR com Tesseract.js e tenta extrair fabricante, modelo, RPM, tensão e potência. O EcoChain AI usa esses dados da própria placa para estimar consumo, CO₂ e retrofit.</p>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Imagem</h2>
+        <div class="controls">
+          <input type="file" id="fileInput" accept="image/*" />
+          <button id="processBtn" disabled>Processar imagem</button>
+          <button id="downloadBtn" disabled>Baixar imagem tratada</button>
+        </div>
+
+        <div class="preview" id="previewBox">
+          <span id="previewPlaceholder">Nenhuma imagem enviada.</span>
+        </div>
+
+        <canvas id="canvas" style="display:none;"></canvas>
+        <div class="hint">Dica: use uma foto de frente e com boa iluminação.</div>
+        <div class="pill">Modo web sem instalação</div>
+        <div class="status" id="status">Aguardando imagem...</div>
+      </div>
+
+      <div class="card">
+        <h2>Dados extraídos</h2>
+        <div class="result-grid">
+          <div class="result-item"><div class="label">Fabricante</div><div class="value" id="fabricante">-</div></div>
+          <div class="result-item"><div class="label">Modelo</div><div class="value" id="modelo">-</div></div>
+          <div class="result-item"><div class="label">RPM</div><div class="value" id="rpm">-</div></div>
+          <div class="result-item"><div class="label">Tensão</div><div class="value" id="tensao">-</div></div>
+          <div class="result-item"><div class="label">Potência</div><div class="value" id="potencia">-</div></div>
+        </div>
+        <textarea id="rawText" placeholder="O texto reconhecido aparecerá aqui..." readonly></textarea>
+      </div>
+    </div>
+
+    <div class="card mt-22">
+      <h2>EcoChain AI - Diagnóstico, Carbono e Retrofit</h2>
+      <p style="margin-top:0;">Depois do OCR, o sistema estima o tipo de máquina, calcula emissão de CO₂ por hora e mostra sugestões de retrofit.</p>
+
+      <div class="controls">
+        <label for="machineType"><strong>Tipo de máquina:</strong></label>
+        <select id="machineType">
+          <option value="auto">Detectar automaticamente</option>
+          <option value="motor_industrial">Motor industrial</option>
+          <option value="painel_eletrico">Painel elétrico</option>
+          <option value="compressor">Compressor</option>
+        </select>
+      </div>
+
+      <div class="result-grid">
+        <div class="result-item"><div class="label">Máquina identificada</div><div class="value" id="machineDetected">-</div></div>
+        <div class="result-item"><div class="label">Consumo estimado</div><div class="value" id="consumoKwh">-</div></div>
+        <div class="result-item"><div class="label">CO₂ por hora</div><div class="value" id="co2Hora">-</div></div>
+        <div class="result-item"><div class="label">Idade média</div><div class="value" id="idadeMedia">-</div></div>
+      </div>
+
+      <textarea id="retrofitText" placeholder="As recomendações de retrofit aparecerão aqui..." readonly></textarea>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const processBtn = document.getElementById('processBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const previewBox = document.getElementById('previewBox');
+    const statusBox = document.getElementById('status');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const rawTextArea = document.getElementById('rawText');
+
+    const fields = {
+      fabricante: document.getElementById('fabricante'),
+      modelo: document.getElementById('modelo'),
+      rpm: document.getElementById('rpm'),
+      tensao: document.getElementById('tensao'),
+      potencia: document.getElementById('potencia')
+    };
+
+    const ecoFields = {
+      machineType: document.getElementById('machineType'),
+      machineDetected: document.getElementById('machineDetected'),
+      consumoKwh: document.getElementById('consumoKwh'),
+      co2Hora: document.getElementById('co2Hora'),
+      idadeMedia: document.getElementById('idadeMedia'),
+      retrofitText: document.getElementById('retrofitText')
+    };
+
+    const machinesDb = {
+      motor_industrial: { consumo_kwh: 50, co2_factor: 0.5, idade_media: 10, label: 'Motor industrial' },
+      painel_eletrico: { consumo_kwh: 20, co2_factor: 0.4, idade_media: 8, label: 'Painel elétrico' },
+      compressor: { consumo_kwh: 80, co2_factor: 0.6, idade_media: 12, label: 'Compressor' }
+    };
+
+    const manufacturerAges = {
+      WEG: 8,
+      SIEMENS: 10,
+      ABB: 9,
+      SCHNEIDER: 7,
+      VOGES: 11,
+      SEW: 9,
+      DANFOSS: 8,
+      Desconhecido: 10
+    };
+
+    let currentImage = null;
+
+    fileInput.addEventListener('change', (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          currentImage = img;
+          previewBox.innerHTML = '';
+          previewBox.appendChild(img);
+          processBtn.disabled = false;
+          downloadBtn.disabled = true;
+          statusBox.textContent = 'Imagem carregada. Clique em "Processar imagem".';
+          clearResults();
+        };
+        img.onerror = () => {
+          currentImage = null;
+          processBtn.disabled = true;
+          statusBox.textContent = 'Falha ao carregar a imagem selecionada.';
+        };
+        img.src = e.target.result;
+      };
+      reader.onerror = () => {
+        currentImage = null;
+        processBtn.disabled = true;
+        statusBox.textContent = 'Falha ao ler o arquivo da imagem.';
+      };
+      reader.readAsDataURL(file);
+    });
+
+    processBtn.addEventListener('click', async () => {
+      if (!currentImage) {
+        statusBox.textContent = 'Nenhuma imagem carregada.';
+        return;
+      }
+
+      processBtn.disabled = true;
+      downloadBtn.disabled = true;
+      statusBox.textContent = 'Preparando imagem...';
+
+      preprocessImage(currentImage);
+      statusBox.textContent = 'Rodando OCR no navegador... Isso pode levar alguns segundos.';
+
+      try {
+        const result = await Tesseract.recognize(canvas, 'eng', {
+          logger: (m) => {
+            if (m.status === 'recognizing text') {
+              statusBox.textContent = `Rodando OCR... ${Math.round(m.progress * 100)}%`;
+            }
+          }
+        });
+
+        const rawText = result.data.text || '';
+        const normalized = normalizeText(rawText);
+        rawTextArea.value = normalized || 'Nenhum texto encontrado.';
+
+        const parsed = parseData(rawText, normalized);
+        fillResults(parsed);
+        runEcoChainAnalysis(parsed, normalized);
+
+        statusBox.textContent = 'Processamento concluído.';
+        downloadBtn.disabled = false;
+      } catch (error) {
+        statusBox.textContent = 'Erro ao executar OCR: ' + error.message;
+      } finally {
+        processBtn.disabled = false;
+      }
+    });
+
+    downloadBtn.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = 'placa_tratada.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    });
+
+    function preprocessImage(img) {
+      const maxWidth = 1500;
+      const scale = Math.min(1, maxWidth / img.width);
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.filter = 'grayscale(1) contrast(1.28) brightness(1.06)';
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      ctx.filter = 'none';
+
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const data = imageData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        let value = (gray - 128) * 1.22 + 128;
+        value = Math.max(0, Math.min(255, value));
+        data[i] = value;
+        data[i + 1] = value;
+        data[i + 2] = value;
+      }
+      ctx.putImageData(imageData, 0, 0);
+    }
+
+    function normalizeText(text) {
+      return text.replace(/[|]/g, 'I').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+    }
+
+    function splitUsefulLines(text) {
+      return text.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+    }
+
+    function parseData(rawText, normalizedText) {
+      const lines = splitUsefulLines(rawText);
+      return {
+        fabricante: findManufacturer(normalizedText),
+        modelo: findModel(normalizedText, lines),
+        rpm: findRPM(normalizedText, lines),
+        tensao: findVoltage(normalizedText, lines),
+        potencia: findPower(normalizedText, lines)
+      };
+    }
+
+    function findManufacturer(text) {
+      const fabricantes = ['WEG', 'SIEMENS', 'ABB', 'SCHNEIDER', 'VOGES', 'SEW', 'DANFOSS'];
+      const upper = text.toUpperCase();
+      for (const fab of fabricantes) {
+        if (upper.includes(fab)) return fab;
+      }
+      return 'Desconhecido';
+    }
+
+    function findModel(text, lines = []) {
+      let match = text.match(/(?:TYPE|MOD|MODEL)[.:\s]*([A-Z0-9\-]+)/i);
+      if (match) return match[1].toUpperCase();
+      for (const line of lines) {
+        if (/TYPE|MOD|MODEL/i.test(line)) {
+          match = line.match(/([A-Z]?\d[A-Z0-9\-]{2,})/i);
+          if (match) return match[1].toUpperCase();
+        }
+      }
+      match = text.match(/\b([A-Z]?\d[A-Z0-9\-]{2,})\b/);
+      return match ? match[1].toUpperCase() : '-';
+    }
+
+    function findRPM(text, lines = []) {
+      let match = text.match(/\b(\d{3,4})\s*(?:\/min|r\/min|rpm)\b/i);
+      if (match) return match[1];
+      for (const line of lines) {
+        if (/min|rpm/i.test(line)) {
+          match = line.match(/(\d{3,4})/);
+          if (match) return match[1];
+        }
+      }
+      return '-';
+    }
+
+    function findVoltage(text, lines = []) {
+      let match = text.match(/\b(\d{2,4}\s*[\/\-]\s*\d{2,4}|\d{2,4})\s*V\b/i);
+      if (match) return fixVoltage(match[1]);
+      for (const line of lines) {
+        if (/V|220|380|440|460|660/i.test(line)) {
+          match = line.match(/(\d{2,4}\s*[\/\-]\s*\d{2,4})/);
+          if (match) return fixVoltage(match[1]);
+          const compact = line.replace(/\s+/g, '');
+          match = compact.match(/(20|220|230|240|380|400|415|440|460)[\/\-](380|400|415|440|460|660)/i);
+          if (match) return fixVoltage(match[0]);
+        }
+      }
+      match = text.match(/(20|220|230|240|380|400|415|440|460)\s*[\/\-]\s*(380|400|415|440|460|660)/i);
+      if (match) return fixVoltage(match[0]);
+      return '-';
+    }
+
+    function fixVoltage(value) {
+      let clean = String(value).replace(/\s+/g, '').replace('-', '/');
+      const parts = clean.split('/');
+      if (parts.length !== 2) return clean || '-';
+      let a = parts[0].replace(/\D/g, '');
+      let b = parts[1].replace(/\D/g, '');
+      if (a === '20' && b === '380') a = '220';
+      if (a === '2' && b === '380') a = '220';
+      if (a === '2200' && b === '380') a = '220';
+      if (a.length > 3) a = a.slice(0, 3);
+      if (b.length > 3) b = b.slice(0, 3);
+      return a && b ? `${a}/${b}` : '-';
+    }
+
+    function findPower(text, lines = []) {
+      let match = text.match(/\b(\d+[\.,]?\d*)\s*kW\b/i);
+      if (match) return normalizePowerValue(match[1]) + ' kW';
+      match = text.match(/\b(\d+[\.,]?\d*)\s*HP\b/i);
+      if (match) return normalizePowerValue(match[1]) + ' HP';
+      for (const line of lines) {
+        if (/kW|kw|HP|hp|36w|15w|1\.5|3\.6|36|15/i.test(line)) {
+          match = line.match(/(\d+[\.,]?\d*)\s*kW/i);
+          if (match) return normalizePowerValue(match[1]) + ' kW';
+          match = line.match(/(\d+[\.,]?\d*)\s*HP/i);
+          if (match) return normalizePowerValue(match[1]) + ' HP';
+          const compact = line.replace(/\s+/g, '').toLowerCase();
+          const loose = compact.match(/(\d+[\.,]?\d*)w/);
+          if (loose) {
+            const inferred = inferCommonPowerFromLooseValue(loose[1]);
+            if (inferred) return inferred + ' kW';
+          }
+        }
+      }
+      const compactText = text.replace(/\s+/g, '').toLowerCase();
+      const looseGlobal = compactText.match(/(\d+[\.,]?\d*)w/);
+      if (looseGlobal) {
+        const inferred = inferCommonPowerFromLooseValue(looseGlobal[1]);
+        if (inferred) return inferred + ' kW';
+      }
+      return '-';
+    }
+
+    function normalizePowerValue(value) {
+      return String(value).replace(',', '.');
+    }
+
+    function inferCommonPowerFromLooseValue(value) {
+      const clean = String(value).replace(',', '.');
+      if (clean === '36') return '3.6';
+      if (clean === '55') return '5.5';
+      if (clean === '75') return '7.5';
+      if (clean === '15') return '1.5';
+      return null;
+    }
+
+    function extractNumericValue(value) {
+      if (!value || value === '-') return 0;
+      const normalized = String(value).replace(',', '.');
+      const match = normalized.match(/\d+(?:\.\d+)?/);
+      return match ? Number(match[0]) : 0;
+    }
+
+    function extractNumericKw(powerText) {
+      if (!powerText || powerText === '-') return 0;
+      const normalized = String(powerText).replace(',', '.').toLowerCase();
+      const match = normalized.match(/\d+(?:\.\d+)?/);
+      if (!match) return 0;
+      let value = Number(match[0]);
+      if (normalized.includes('hp')) value = value * 0.746;
+      return value;
+    }
+
+    function identifyMachineFromText(parsed, text) {
+      const forcedType = ecoFields.machineType.value;
+      if (forcedType !== 'auto') return forcedType;
+      const all = `${text} ${parsed.modelo} ${parsed.fabricante}`.toLowerCase();
+      if (all.includes('compressor')) return 'compressor';
+      if (all.includes('panel') || all.includes('painel') || all.includes('quadro')) return 'painel_eletrico';
+      if (all.includes('motor') || all.includes('siemens') || all.includes('weg') || all.includes('rpm') || all.includes('/min')) return 'motor_industrial';
+      return 'motor_industrial';
+    }
+
+    function estimateConsumption(machineType, parsed) {
+      const base = machinesDb[machineType];
+      const powerKw = extractNumericKw(parsed.potencia);
+      const rpm = extractNumericValue(parsed.rpm);
+      const voltageText = String(parsed.tensao || '');
+      const hasDualVoltage = voltageText.includes('/');
+      let estimated = base.consumo_kwh;
+
+      if (powerKw > 0) estimated = powerKw * 10;
+      if (machineType === 'motor_industrial' && rpm >= 1700) estimated *= 1.08;
+      if (machineType === 'compressor') estimated *= 1.2;
+      if (machineType === 'painel_eletrico') estimated *= 0.55;
+      if (hasDualVoltage) estimated *= 1.03;
+
+      return Math.max(5, estimated);
+    }
+
+    function estimateAge(parsed, base) {
+      const manufacturer = parsed.fabricante || 'Desconhecido';
+      const mappedAge = manufacturerAges[manufacturer] ?? base.idade_media;
+      const model = String(parsed.modelo || '').toUpperCase();
+      if (model.includes('W22') || model.includes('90S')) return Math.max(6, mappedAge - 1);
+      if (model.includes('1LA7')) return mappedAge;
+      return mappedAge;
+    }
+
+    function carbonTranslation(machineType, parsed) {
+      const base = machinesDb[machineType];
+      const consumo = estimateConsumption(machineType, parsed);
+      const co2PerHour = consumo * base.co2_factor;
+      const idade = estimateAge(parsed, base);
+      return {
+        consumo_kwh: Number(consumo.toFixed(2)),
+        co2_por_hora: Number(co2PerHour.toFixed(2)),
+        idade_media: idade,
+        label: base.label
+      };
+    }
+
+    function retrofitRecommendation(machineType, parsed, carbonData) {
+      const recommendations = [];
+      const powerKw = extractNumericKw(parsed.potencia);
+      const rpm = extractNumericValue(parsed.rpm);
+
+      if (carbonData.consumo_kwh > 40) recommendations.push('Instalar inversor de frequência');
+      if (carbonData.idade_media > 10) recommendations.push('Adicionar sensores de vibração e temperatura');
+      if (powerKw >= 3) recommendations.push('Avaliar motor de alto rendimento para reduzir consumo');
+      if (rpm >= 1700) recommendations.push('Revisar regime de operação e balanceamento mecânico');
+      if (recommendations.length === 0) recommendations.push('Manter plano de inspeção e monitoramento preventivo');
+      recommendations.push('Implementar monitoramento IoT em tempo real');
+      return recommendations;
+    }
+
+    function runEcoChainAnalysis(parsed, normalizedText) {
+      const machineType = identifyMachineFromText(parsed, normalizedText);
+      const carbonData = carbonTranslation(machineType, parsed);
+      const upgrades = retrofitRecommendation(machineType, parsed, carbonData);
+      ecoFields.machineDetected.textContent = carbonData.label;
+      ecoFields.consumoKwh.textContent = `${carbonData.consumo_kwh} kWh`;
+      ecoFields.co2Hora.textContent = `${carbonData.co2_por_hora} kg`;
+      ecoFields.idadeMedia.textContent = `${carbonData.idade_media} anos`;
+      ecoFields.retrofitText.value = upgrades.map(item => `- ${item}`).join('\n');
+    }
+
+    function fillResults(parsed) {
+      fields.fabricante.textContent = parsed.fabricante || '-';
+      fields.modelo.textContent = parsed.modelo || '-';
+      fields.rpm.textContent = parsed.rpm || '-';
+      fields.tensao.textContent = parsed.tensao || '-';
+      fields.potencia.textContent = parsed.potencia || '-';
+    }
+
+    function clearResults() {
+      rawTextArea.value = '';
+      fillResults({ fabricante: '-', modelo: '-', rpm: '-', tensao: '-', potencia: '-' });
+      ecoFields.machineDetected.textContent = '-';
+      ecoFields.consumoKwh.textContent = '-';
+      ecoFields.co2Hora.textContent = '-';
+      ecoFields.idadeMedia.textContent = '-';
+      ecoFields.retrofitText.value = '';
+    }
+  </script>
+</body>
+</html>
